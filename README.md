@@ -46,6 +46,21 @@ const dsh     = join(app.getAppPath(), 'dsh')                                   
 之所以必须对齐：壳依赖 `connection.authentication`、`profile-boot` 这些内部 API，
 运行时与 bundle 版本错配会直接启动失败。
 
+## 从源码构建
+
+```bash
+git clone https://github.com/Felix-V587/dsh-shell.git
+cd dsh-shell
+./scripts/bootstrap.sh     # 装齐三处依赖：根 / runtime/host / runtime/profile
+pnpm run build:linux       # 出 dist/dsh-shell-<ver>-x86_64.AppImage
+```
+
+`bootstrap.sh` 默认走 npmmirror 拉 Electron 与 electron-builder 的二进制，可用
+`ELECTRON_MIRROR` / `ELECTRON_BUILDER_BINARIES_MIRROR` 覆盖。
+
+构建时 `afterPack` 默认取 `$HOME/.dsh/profiles/web` 作为 profile 模板；该目录不存在则退回
+`runtime/profile`（最小集，只有 `dsh-base` + `dsh-web-app`，缺账号与插件市场）。
+
 ## 构建与运行
 
 ```bash

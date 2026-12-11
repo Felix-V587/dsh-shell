@@ -26,6 +26,7 @@ compression: normal
 linux:
   target:
     - AppImage
+    - deb
   category: Development
   icon: build/icon.png
   synopsis: DeepSeek Harness desktop shell

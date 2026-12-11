@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Electron shell for DeepSeek Harness with the official private-IPC credential handshake",
+  "author": "Felix-V587 <Felix-V587@users.noreply.github.com>",
   "main": "src/main.js",
   "desktopName": "dsh-shell.desktop",
   "scripts": {

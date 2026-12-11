@@ -31,7 +31,13 @@ exports.default = async function afterPack(context) {
 
   const profileTarget = path.join(context.appOutDir, 'resources', 'profile')
   fs.rmSync(profileTarget, { recursive: true, force: true })
-  fs.cpSync(profileSource, profileTarget, { recursive: true, verbatimSymlinks: true, dereference: false })
+  fs.cpSync(profileSource, profileTarget, {
+    recursive: true,
+    verbatimSymlinks: true,
+    dereference: false,
+    // 打包时跳过备份/日志类残留，避免把构建机的临时文件带进安装包
+    filter: (src) => !/\.(bak-|log$|tmp$)/.test(path.basename(src)),
+  })
   if (!fs.existsSync(path.join(profileTarget, 'package.json'))) {
     throw new Error(`afterPack: profile 缺失 ${profileTarget}`)
   }

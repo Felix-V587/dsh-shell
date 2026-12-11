@@ -21,6 +21,7 @@ const fs = require('node:fs')
 const ROOT = path.join(__dirname, '..')
 const RUNTIME_SCRIPT = path.join(ROOT, 'scripts', 'start-runtime.sh')
 const ICON_PATH = path.join(ROOT, 'build', 'icon.png')
+const TRAY_ICON_PATH = path.join(ROOT, 'build', 'tray-32.png')
 const PARTITION = 'dsh-shell' // 不带 persist: 前缀 = 纯内存分区，退出即销毁
 const START_TIMEOUT_MS = 180_000
 const TOKEN_URL_PATTERN = /dsh web:\s*(http:\/\/[^\s]+\?token=[^\s]+)/
@@ -40,11 +41,11 @@ const PROFILE_DIR = process.env.DSH_SHELL_PROFILE ?? USER_PROFILE_DIR
 let runtime = null
 let mainWindow = null
 let tray = null
-let splash = null
 let quitting = false
 let restarting = false
 let profileWatcher = null
 let watchTimer = null
+let hostOrigin = ''
 let runtimeLog = ''
 
 function log(...args) {
@@ -360,12 +361,10 @@ async function checkForUpdates() {
 async function restartHost() {
   if (restarting) return
   restarting = true
-  createSplash()
-  splashMessage('正在重启 Host…')
   try {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      await mainWindow.webContents.loadURL('about:blank').catch(() => {})
-    }
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    await mainWindow.loadURL(loadingPageUrl())
+    setWindowMessage('正在重启 Host…')
     stopRuntime()
     await new Promise((resolve) => setTimeout(resolve, 1200))
 
@@ -375,10 +374,9 @@ async function restartHost() {
     const profileDir = ensureProfile(PROFILE_DIR)
     const { url, secret } = await startRuntime(profileDir)
     if (secret) await seedCredential(new URL(url).origin, secret)
-    if (mainWindow && !mainWindow.isDestroyed()) await mainWindow.loadURL(url)
-    closeSplash()
+    hostOrigin = new URL(url).origin
+    await mainWindow.loadURL(url)
   } catch (error) {
-    closeSplash()
     await dialog.showMessageBox({
       type: 'error',
       message: '重启 Host 失败',
@@ -415,54 +413,8 @@ function watchProfile(dir) {
   }
 }
 
-/** 启动阶段的反馈窗口：Host 要跑 40–70 秒，没有它用户会以为「点了没反应」。 */
-function createSplash() {
-  if (splash) return splash
-  splash = new BrowserWindow({
-    width: 420,
-    height: 200,
-    frame: false,
-    resizable: false,
-    movable: false,
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    backgroundColor: '#1b1b1f',
-    show: true,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
-  })
-  const html = `<!doctype html><meta charset="utf-8"><style>
-    :root{color-scheme:dark}
-    body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
-         background:#1b1b1f;color:#e6e6e6;font:13px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;user-select:none}
-    .title{font-size:15px;font-weight:600;letter-spacing:.3px;margin-bottom:6px}
-    .msg{color:#9a9aa0;font-size:12px}
-    .bar{margin-top:16px;width:230px;height:3px;border-radius:2px;background:#2c2c31;overflow:hidden}
-    .bar i{display:block;height:100%;width:40%;border-radius:2px;background:#4d6bfe;
-           animation:slide 1.4s ease-in-out infinite}
-    @keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
-  </style>
-  <div class="title">DeepSeek Harness</div>
-  <div class="msg" id="msg">正在启动运行时…</div>
-  <div class="bar"><i></i></div>`
-  splash.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
-  splash.on('closed', () => { splash = null })
-  return splash
-}
-
-function splashMessage(text) {
-  if (!splash || splash.isDestroyed()) return
-  splash.webContents
-    .executeJavaScript(`(() => { const el = document.getElementById('msg'); if (el) el.textContent = ${JSON.stringify(text)} })()`)
-    .catch(() => {})
-}
-
-function closeSplash() {
-  if (splash && !splash.isDestroyed()) splash.close()
-  splash = null
-}
-
 function createTray() {
-  const icon = nativeImage.createFromPath(ICON_PATH).resize({ width: 22, height: 22 })
+  const icon = nativeImage.createFromPath(TRAY_ICON_PATH)
   tray = new Tray(icon)
   tray.setToolTip('DeepSeek Harness')
   tray.setContextMenu(Menu.buildFromTemplate([
@@ -489,7 +441,35 @@ function quitApp() {
   app.quit()
 }
 
-async function createWindow(hostUrl) {
+const LOADING_HTML = `<!doctype html><meta charset="utf-8"><style>
+  :root{color-scheme:dark}
+  html,body{height:100%}
+  body{margin:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+       background:#1b1b1f;color:#e6e6e6;font:13px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;user-select:none}
+  .title{font-size:16px;font-weight:600;letter-spacing:.3px;margin-bottom:8px}
+  .msg{color:#9a9aa0;font-size:12px;min-height:19px}
+  .bar{margin-top:18px;width:240px;height:3px;border-radius:2px;background:#2c2c31;overflow:hidden}
+  .bar i{display:block;height:100%;width:38%;border-radius:2px;background:#4d6bfe;
+         animation:slide 1.4s ease-in-out infinite}
+  @keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(260%)}}
+</style>
+<div class="title">DeepSeek Harness</div>
+<div class="msg" id="msg">正在启动…</div>
+<div class="bar"><i></i></div>`
+
+function loadingPageUrl() {
+  return `data:text/html;charset=utf-8,${encodeURIComponent(LOADING_HTML)}`
+}
+
+/** 窗口内加载态：窗口已显示，只改这一行文字。 */
+function setWindowMessage(text) {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  mainWindow.webContents
+    .executeJavaScript(`(() => { const el = document.getElementById('msg'); if (el) el.textContent = ${JSON.stringify(text)} })()`)
+    .catch(() => {})
+}
+
+async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -543,7 +523,7 @@ async function createWindow(hostUrl) {
   }
   mainWindow.webContents.on('will-navigate', (event, url) => {
     try {
-      if (new URL(url).origin !== new URL(hostUrl).origin) {
+      if (hostOrigin && new URL(url).origin !== hostOrigin) {
         event.preventDefault()
         shell.openExternal(url)
       }
@@ -552,23 +532,23 @@ async function createWindow(hostUrl) {
     }
   })
 
-  await mainWindow.loadURL(hostUrl)
+  // 窗口立即可见，内容先放加载页；Host ready 后再换成真实 UI
+  await mainWindow.loadURL(loadingPageUrl())
 }
 
 async function boot() {
   try {
-    createSplash()
+    await createWindow()                       // 立刻显示窗口，内容是加载页
+    setWindowMessage('正在启动运行时…')
     const profileDir = ensureProfile(PROFILE_DIR)
-    splashMessage('正在启动运行时…')
     const { url, secret } = await startRuntime(profileDir)
-    splashMessage('正在加载界面…')
+    setWindowMessage('正在加载界面…')
     if (secret) await seedCredential(new URL(url).origin, secret)
-    await createWindow(url)
-    closeSplash()
+    hostOrigin = new URL(url).origin
+    await mainWindow.loadURL(url)              // 用真实 UI 替换加载页
     createTray()
     watchProfile(profileDir)
   } catch (error) {
-    closeSplash()
     const message = error instanceof Error ? error.message : String(error)
     dialog.showErrorBox('DeepSeek Harness 启动失败', message)
     stopRuntime()

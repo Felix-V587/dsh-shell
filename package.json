@@ -17,7 +17,8 @@
   },
   "devDependencies": {
     "electron": "44.11.5",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "sharp": "^0.35.6"
   },
   "dependencies": {
     "@deepseek-ai/cordis-plugin-group": "^1.2.0-alpha.3",

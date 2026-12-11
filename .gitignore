@@ -1,1 +1,9 @@
 node_modules/
+dist/
+
+# 运行时依赖（由 pnpm 按 package.json 还原，不入库）
+runtime/host/node_modules/
+runtime/profile/node_modules/
+
+*.log
+.DS_Store

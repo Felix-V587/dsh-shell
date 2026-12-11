@@ -1,0 +1,41 @@
+appId: dev.loong.dshshell
+productName: DeepSeek Harness
+copyright: DeepSeek Harness shell (unofficial)
+
+directories:
+  output: dist
+  buildResources: build
+
+# 只面向 Linux：Windows / macOS 有官方 Desktop 构建，这里不重复造。
+# 主进程只用 electron 与 Node 内置模块，所以项目自己的 node_modules 一概不打进去。
+files:
+  - "src/**/*"
+  - "package.json"
+  - "!node_modules/**"
+  - "!runtime/**"
+  - "!scripts/**"
+  - "!dist/**"
+  - "!build/screenshot-*.png"
+
+# Host 运行时由 afterPack 复制（electron-builder 内置复制会跳过 pnpm 的 .pnpm 实体）。
+afterPack: scripts/after-pack.cjs
+
+asar: true
+compression: normal
+
+linux:
+  target:
+    - AppImage
+  category: Development
+  icon: build/icon.png
+  synopsis: DeepSeek Harness desktop shell
+  # 让窗口与 .desktop 条目正确关联（任务栏图标/分组）
+  syncDesktopName: true
+  desktop:
+    entry:
+      Name: DeepSeek Harness
+      Comment: DeepSeek Harness desktop shell
+      StartupWMClass: DeepSeek Harness
+
+appImage:
+  artifactName: dsh-shell-${version}-${arch}.AppImage

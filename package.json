@@ -4,15 +4,19 @@
   "private": true,
   "description": "Electron shell for DeepSeek Harness with the official private-IPC credential handshake",
   "main": "src/main.js",
+  "desktopName": "dsh-shell.desktop",
   "scripts": {
     "start": "electron . --no-sandbox",
     "start:debug": "DSH_SHELL_VERBOSE=1 electron . --no-sandbox",
     "start:token": "DSH_SHELL_MODE=token electron . --no-sandbox",
     "test:ipc": "node scripts/test-ipc.mjs",
+    "build:linux": "electron-builder --linux AppImage",
+    "build:dir": "electron-builder --linux dir",
     "install:desktop": "cp build/dsh-shell.desktop ~/.local/share/applications/ && update-desktop-database ~/.local/share/applications 2>/dev/null || true"
   },
   "devDependencies": {
-    "electron": "44.12.2"
+    "electron": "44.11.5",
+    "electron-builder": "^26.18.0"
   },
   "dependencies": {
     "@deepseek-ai/cordis-plugin-group": "^1.2.0-alpha.3",

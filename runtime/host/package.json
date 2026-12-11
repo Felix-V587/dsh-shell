@@ -1,0 +1,12 @@
+{
+  "name": "dsh-shell-host-runtime",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Host runtime for the packaged dsh-shell (launcher + dsh bundles)",
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-app-boot": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-host-authentication-desktop": "0.2.3-alpha.4",
+    "pnpm": "12.11.2"
+  }
+}

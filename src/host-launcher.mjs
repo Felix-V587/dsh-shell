@@ -10,6 +10,7 @@
  *   installAnchor 默认本项目的 @deepseek-ai/dsh/package.json
  */
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { loadLayeredEnv, loadProfileDirectory, reportSkippedBundles } from '@deepseek-ai/dsh-app-boot'
@@ -57,12 +58,23 @@ async function main() {
   const profile = loadProfileDirectory('dsh', projectDir, installAnchor)
   reportSkippedBundles('dsh', profile)
 
+  // 包内 pnpm：插件安装不依赖系统 pnpm（官方 Desktop 同样随包分发 pnpm）
+  const pnpmEntry = join(HERE, 'node_modules', 'pnpm', 'bin', 'pnpm.mjs')
+  const packageManager = existsSync(pnpmEntry)
+    ? {
+        command: process.execPath,
+        args: ['--expose-internals', pnpmEntry],
+        env: { ELECTRON_RUN_AS_NODE: '1', DSH_DESKTOP_NODE_EXECUTABLE: process.execPath },
+      }
+    : undefined
+
   const application = runProfile({
     environment: loadLayeredEnv('dsh', projectDir),
     profile: 'web',
     resolvedProfile: { profile, installAnchor },
     patchFiles: [],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
+    ...(packageManager === undefined ? {} : { packageManager }),
   })
 
   const { ctx, shutdown } = await application

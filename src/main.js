@@ -595,6 +595,15 @@ async function boot() {
     await mainWindow.loadURL(url)              // 用真实 UI 替换加载页
     createTray()
     watchProfile(profileDir)
+
+    // 测试钩子：DSH_SHELL_RESTART_AFTER=<毫秒> 启动后自动触发一次「重启 Host」
+    const restartAfter = Number(process.env.DSH_SHELL_RESTART_AFTER)
+    if (Number.isFinite(restartAfter) && restartAfter > 0) {
+      setTimeout(() => {
+        log('[test] 触发 restartHost')
+        void restartHost()
+      }, restartAfter)
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     dialog.showErrorBox('DeepSeek Harness 启动失败', message)

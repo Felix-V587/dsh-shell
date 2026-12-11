@@ -40,7 +40,11 @@ const PROFILE_DIR = process.env.DSH_SHELL_PROFILE ?? USER_PROFILE_DIR
 let runtime = null
 let mainWindow = null
 let tray = null
+let splash = null
 let quitting = false
+let restarting = false
+let profileWatcher = null
+let watchTimer = null
 let runtimeLog = ''
 
 function log(...args) {
@@ -127,6 +131,24 @@ function ensureProfile(dir) {
   return dir
 }
 
+/**
+ * 插件管理器（dshmarket）会 spawn `dsh`，而 dsh 的 shim 需要 PATH 上有 node。
+ * 打包版没有独立 node，这里用 Electron 自己做一层 node 包装，连同包内 `.bin` 一起加进 PATH。
+ */
+function toolPathPrefix() {
+  const dir = path.join(app.getPath('userData'), 'bin')
+  const shim = path.join(dir, 'node')
+  const script = `#!/bin/sh\nexport ELECTRON_RUN_AS_NODE=1\nexec "${process.execPath}" "$@"\n`
+  try {
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(shim, script, { mode: 0o755 })
+    return [dir, path.join(HOST_DIR, 'node_modules', '.bin')].join(':')
+  } catch (error) {
+    log('node shim 写入失败：', error.message)
+    return ''
+  }
+}
+
 function stopRuntime() {
   if (!runtime || runtime.exitCode !== null) return
   try { runtime.send({ type: 'shutdown' }) } catch { /* 通道可能已断 */ }
@@ -145,7 +167,12 @@ function startIpcRuntime(profileDir) {
   runtime = spawn(node, [LAUNCHER, profileDir, HOST_ANCHOR], {
     cwd: app.getPath('home'),
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-    env: PACKAGED ? { ...process.env, DSH_SHELL: '1', ELECTRON_RUN_AS_NODE: '1' } : { ...process.env, DSH_SHELL: '1' },
+    env: {
+      ...process.env,
+      DSH_SHELL: '1',
+      ...(PACKAGED ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+      PATH: [toolPathPrefix(), process.env.PATH].filter(Boolean).join(':'),
+    },
   })
   runtime.stdout.on('data', appendLog)
   runtime.stderr.on('data', appendLog)
@@ -329,6 +356,111 @@ async function checkForUpdates() {
   }
 }
 
+/** 重启 Host：插件变更后必须换进程，旧 secret 的 cookie 也要清掉。 */
+async function restartHost() {
+  if (restarting) return
+  restarting = true
+  createSplash()
+  splashMessage('正在重启 Host…')
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      await mainWindow.webContents.loadURL('about:blank').catch(() => {})
+    }
+    stopRuntime()
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+
+    const ses = session.fromPartition(PARTITION)
+    await ses.clearStorageData({ storages: ['cookies'] }).catch(() => {})
+
+    const profileDir = ensureProfile(PROFILE_DIR)
+    const { url, secret } = await startRuntime(profileDir)
+    if (secret) await seedCredential(new URL(url).origin, secret)
+    if (mainWindow && !mainWindow.isDestroyed()) await mainWindow.loadURL(url)
+    closeSplash()
+  } catch (error) {
+    closeSplash()
+    await dialog.showMessageBox({
+      type: 'error',
+      message: '重启 Host 失败',
+      detail: error instanceof Error ? error.message : String(error),
+    })
+  } finally {
+    restarting = false
+  }
+}
+
+/** 监听 profile 的 package.json：插件安装/更新会改它，变了就提示重启。 */
+function watchProfile(dir) {
+  const file = path.join(dir, 'package.json')
+  try {
+    profileWatcher = fs.watch(file, { persistent: false }, () => {
+      if (restarting || quitting) return
+      clearTimeout(watchTimer)
+      watchTimer = setTimeout(async () => {
+        if (restarting || quitting) return
+        const choice = await dialog.showMessageBox({
+          type: 'question',
+          buttons: ['重启 Host', '稍后'],
+          defaultId: 0,
+          cancelId: 1,
+          message: '插件配置已变更',
+          detail: 'profile 的 package.json 发生了变化，需要重启 Host 才会生效。',
+        })
+        if (choice.response === 0) void restartHost()
+      }, 2000)
+    })
+    profileWatcher.on('error', () => {})
+  } catch (error) {
+    log('profile 监听失败：', error.message)
+  }
+}
+
+/** 启动阶段的反馈窗口：Host 要跑 40–70 秒，没有它用户会以为「点了没反应」。 */
+function createSplash() {
+  if (splash) return splash
+  splash = new BrowserWindow({
+    width: 420,
+    height: 200,
+    frame: false,
+    resizable: false,
+    movable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    backgroundColor: '#1b1b1f',
+    show: true,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  })
+  const html = `<!doctype html><meta charset="utf-8"><style>
+    :root{color-scheme:dark}
+    body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
+         background:#1b1b1f;color:#e6e6e6;font:13px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;user-select:none}
+    .title{font-size:15px;font-weight:600;letter-spacing:.3px;margin-bottom:6px}
+    .msg{color:#9a9aa0;font-size:12px}
+    .bar{margin-top:16px;width:230px;height:3px;border-radius:2px;background:#2c2c31;overflow:hidden}
+    .bar i{display:block;height:100%;width:40%;border-radius:2px;background:#4d6bfe;
+           animation:slide 1.4s ease-in-out infinite}
+    @keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
+  </style>
+  <div class="title">DeepSeek Harness</div>
+  <div class="msg" id="msg">正在启动运行时…</div>
+  <div class="bar"><i></i></div>`
+  splash.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+  splash.on('closed', () => { splash = null })
+  return splash
+}
+
+function splashMessage(text) {
+  if (!splash || splash.isDestroyed()) return
+  splash.webContents
+    .executeJavaScript(`(() => { const el = document.getElementById('msg'); if (el) el.textContent = ${JSON.stringify(text)} })()`)
+    .catch(() => {})
+}
+
+function closeSplash() {
+  if (splash && !splash.isDestroyed()) splash.close()
+  splash = null
+}
+
 function createTray() {
   const icon = nativeImage.createFromPath(ICON_PATH).resize({ width: 22, height: 22 })
   tray = new Tray(icon)
@@ -336,6 +468,7 @@ function createTray() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '显示窗口', click: () => showWindow() },
     { type: 'separator' },
+    { label: '重启 Host', click: () => void restartHost() },
     { label: '检查更新', click: () => void checkForUpdates() },
     { label: '打开数据目录', click: () => shell.openPath(app.getPath('home') + '/.dsh') },
     { type: 'separator' },
@@ -424,12 +557,18 @@ async function createWindow(hostUrl) {
 
 async function boot() {
   try {
+    createSplash()
     const profileDir = ensureProfile(PROFILE_DIR)
+    splashMessage('正在启动运行时…')
     const { url, secret } = await startRuntime(profileDir)
+    splashMessage('正在加载界面…')
     if (secret) await seedCredential(new URL(url).origin, secret)
     await createWindow(url)
+    closeSplash()
     createTray()
+    watchProfile(profileDir)
   } catch (error) {
+    closeSplash()
     const message = error instanceof Error ? error.message : String(error)
     dialog.showErrorBox('DeepSeek Harness 启动失败', message)
     stopRuntime()

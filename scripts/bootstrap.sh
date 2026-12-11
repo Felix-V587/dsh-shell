@@ -25,7 +25,8 @@ BUILD_FLAGS=(
 )
 
 echo "==> [1/3] 根依赖（electron + electron-builder）"
-pnpm install
+# electron-winstaller 只在打 Windows 包时用，但它的构建脚本被 pnpm 拦下会让整条 install 非零退出
+pnpm install --allow-build=electron --allow-build=electron-winstaller
 
 # pnpm 报 ERR_PNPM_IGNORED_BUILDS 时退出码非零，但包可能已就位；用二进制存在与否判定
 if [ ! -x node_modules/electron/dist/electron ]; then

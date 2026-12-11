@@ -52,9 +52,21 @@ function log(...args) {
   if (process.env.DSH_SHELL_VERBOSE) console.log('[dsh-shell]', ...args)
 }
 
+let hostLogFile = ''
+
 function appendLog(chunk) {
-  runtimeLog = (runtimeLog + chunk.toString()).slice(-20_000)
-  if (process.env.DSH_SHELL_VERBOSE) process.stdout.write(chunk)
+  const text = chunk.toString()
+  runtimeLog = (runtimeLog + text).slice(-20_000)
+  // 从桌面启动时没有终端，日志必须落盘，否则崩溃/卡住后无从诊断
+  try {
+    if (!hostLogFile) {
+      const dir = path.join(app.getPath('userData'), 'logs')
+      fs.mkdirSync(dir, { recursive: true })
+      hostLogFile = path.join(dir, `host-${new Date().toISOString().slice(0, 10)}.log`)
+    }
+    fs.appendFileSync(hostLogFile, text)
+  } catch { /* 写不进去就算了，不影响启动 */ }
+  if (process.env.DSH_SHELL_VERBOSE) process.stdout.write(text)
 }
 
 function findNode() {
@@ -151,12 +163,47 @@ function toolPathPrefix() {
 }
 
 function stopRuntime() {
-  if (!runtime || runtime.exitCode !== null) return
-  try { runtime.send({ type: 'shutdown' }) } catch { /* 通道可能已断 */ }
-  runtime.kill('SIGTERM')
+  const child = runtime // 必须捕获局部引用：模块级 runtime 会被下一次 spawn 覆盖
+  if (!child || child.exitCode !== null) {
+    runtime = null
+    return
+  }
+  try { child.send({ type: 'shutdown' }) } catch { /* 通道可能已断 */ }
+  child.kill('SIGTERM')
   setTimeout(() => {
-    if (runtime && runtime.exitCode === null) runtime.kill('SIGKILL')
+    if (child.exitCode === null) child.kill('SIGKILL')
   }, 5000).unref()
+}
+
+/**
+ * 停止 Host 并等它真正退出。重启时必须用它：旧进程还持有 profile 的锁/端口，
+ * 直接 spawn 新进程会互相踩，表现为「点了重启后一直停在加载页」。
+ */
+function stopRuntimeAndWait(timeoutMs = 12_000) {
+  const child = runtime
+  if (!child || child.exitCode !== null) {
+    runtime = null
+    return Promise.resolve()
+  }
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(graceTimer)
+      clearTimeout(hardTimer)
+      if (runtime === child) runtime = null
+      resolve()
+    }
+    const graceTimer = setTimeout(() => {
+      if (child.exitCode === null) child.kill('SIGKILL')
+      setTimeout(finish, 600)
+    }, timeoutMs / 2)
+    const hardTimer = setTimeout(finish, timeoutMs)
+    child.once('exit', finish)
+    try { child.send({ type: 'shutdown' }) } catch { /* 通道可能已断 */ }
+    child.kill('SIGTERM')
+  })
 }
 
 /** 私有 IPC 模式：拿到 { url, secret }，凭据全程不进 URL / argv / stdout / 磁盘。 */
@@ -365,8 +412,8 @@ async function restartHost() {
     if (!mainWindow || mainWindow.isDestroyed()) return
     await mainWindow.loadURL(loadingPageUrl())
     setWindowMessage('正在重启 Host…')
-    stopRuntime()
-    await new Promise((resolve) => setTimeout(resolve, 1200))
+    await stopRuntimeAndWait()
+    await new Promise((resolve) => setTimeout(resolve, 300))
 
     const ses = session.fromPartition(PARTITION)
     await ses.clearStorageData({ storages: ['cookies'] }).catch(() => {})

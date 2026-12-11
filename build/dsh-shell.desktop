@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=DeepSeek Harness
+Comment=DeepSeek Harness 桌面外壳（Electron）
+Exec=/home/loong/projects/dsh-shell/scripts/launch.sh
+Icon=/home/loong/projects/dsh-shell/build/icon.png
+Terminal=false
+Categories=Development;IDE;
+Keywords=dsh;deepseek;harness;
+StartupWMClass=DeepSeek Harness
